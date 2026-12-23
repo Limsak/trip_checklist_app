@@ -82,7 +82,7 @@ class Trip {
   }) : items = items ?? [];
 
   final String id;
-  final String name;
+  String name;
   final List<ChecklistItem> items;
 
   int get packedCount => items.where((item) => item.isPacked).length;
@@ -175,6 +175,42 @@ class TripStore extends ChangeNotifier {
         id: 'trip_${DateTime.now().microsecondsSinceEpoch}',
         name: trimmed,
         items: _defaultItems(),
+      ),
+    );
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> renameTrip(String tripId, String newName) async {
+    final trip = tripById(tripId);
+    final trimmed = newName.trim();
+    if (trip == null || trimmed.isEmpty) return;
+    trip.name = trimmed;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> duplicateTrip(String tripId) async {
+    final source = tripById(tripId);
+    if (source == null) return;
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final clonedItems = source.items
+        .asMap()
+        .entries
+        .map(
+          (entry) => ChecklistItem(
+            id: 'item_${stamp}_${entry.key}',
+            title: entry.value.title,
+            isPacked: false,
+          ),
+        )
+        .toList();
+
+    _trips.add(
+      Trip(
+        id: 'trip_$stamp',
+        name: '${source.name} (Copy)',
+        items: clonedItems,
       ),
     );
     notifyListeners();
@@ -305,6 +341,47 @@ class _TripsScreenState extends State<TripsScreen> {
     Navigator.pop(dialogContext);
   }
 
+  void _showRenameTripDialog(Trip trip) {
+    _tripController.text = trip.name;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF151520),
+          title: const Text('Rename Trip'),
+          content: TextField(
+            controller: _tripController,
+            autofocus: true,
+            decoration: const InputDecoration(
+              hintText: 'Trip name',
+            ),
+            onSubmitted: (_) => _submitRenameTrip(dialogContext, trip.id),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => _submitRenameTrip(dialogContext, trip.id),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF8B5CF6),
+              ),
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _submitRenameTrip(BuildContext dialogContext, String tripId) {
+    final name = _tripController.text.trim();
+    if (name.isEmpty) return;
+    context.read<TripStore>().renameTrip(tripId, name);
+    Navigator.pop(dialogContext);
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = context.watch<TripStore>();
@@ -359,7 +436,32 @@ class _TripsScreenState extends State<TripsScreen> {
                           '${trip.packedCount} of ${trip.items.length} packed',
                           style: const TextStyle(color: Color(0xFF8B5CF6)),
                         ),
-                        trailing: const Icon(Icons.chevron_right),
+                        trailing: PopupMenuButton<String>(
+                          color: const Color(0xFF151520),
+                          onSelected: (action) async {
+                            if (action == 'rename') {
+                              _showRenameTripDialog(trip);
+                            } else if (action == 'duplicate') {
+                              await store.duplicateTrip(trip.id);
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context)
+                                ..clearSnackBars()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    content: Text('Duplicated "${trip.name}"'),
+                                    backgroundColor: const Color(0xFF151520),
+                                  ),
+                                );
+                            }
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: 'rename', child: Text('Rename')),
+                            PopupMenuItem(
+                              value: 'duplicate',
+                              child: Text('Duplicate'),
+                            ),
+                          ],
+                        ),
                         onTap: () {
                           Navigator.push(
                             context,
