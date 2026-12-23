@@ -106,13 +106,15 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
 
     if (raw == null) {
       _items = _defaultItems
-          .map((e) => ChecklistItem(id: e.id, title: e.title, isPacked: e.isPacked))
+          .map((e) =>
+              ChecklistItem(id: e.id, title: e.title, isPacked: e.isPacked))
           .toList();
       await _saveItems();
     } else {
       final decoded = jsonDecode(raw) as List<dynamic>;
       _items = decoded
-          .map((entry) => ChecklistItem.fromJson(entry as Map<String, dynamic>))
+          .map((entry) =>
+              ChecklistItem.fromJson(entry as Map<String, dynamic>))
           .toList();
     }
 
@@ -192,7 +194,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
                         style: TextStyle(fontSize: 16),
                       ),
                       Text(
-                        '$packedCount of ${_items.length} packed',
+                        '$packedCount of${_items.length} packed',
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           color: Color(0xFF8B5CF6),
@@ -214,18 +216,30 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
                           alignment: Alignment.centerRight,
                           padding: const EdgeInsets.symmetric(horizontal: 20),
                           color: Colors.red.shade900,
-                          child: const Icon(Icons.delete, color: Colors.white),
+                          child:
+                              const Icon(Icons.delete, color: Colors.white),
                         ),
                         onDismissed: (_) {
-                          final removed = item;
-                          setState(() => _items.removeAt(index));
+                          final removed = _items.removeAt(index);
+                          setState(() {});
                           _saveItems();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Removed "${removed.title}"'),
-                              backgroundColor: const Color(0xFF151520),
-                            ),
-                          );
+                          ScaffoldMessenger.of(context)
+                            ..clearSnackBars()
+                            ..showSnackBar(
+                              SnackBar(
+                                content: Text('Removed "${removed.title}"'),
+                                backgroundColor: const Color(0xFF151520),
+                                action: SnackBarAction(
+                                  label: 'Undo',
+                                  textColor: const Color(0xFF8B5CF6),
+                                  onPressed: () {
+                                    setState(
+                                        () => _items.insert(index, removed));
+                                    _saveItems();
+                                  },
+                                ),
+                              ),
+                            );
                         },
                         child: CheckboxListTile(
                           title: Text(
