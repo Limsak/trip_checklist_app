@@ -220,6 +220,16 @@ class TripStore extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> resetTripItems(String tripId) async {
+    final trip = tripById(tripId);
+    if (trip == null) return;
+    for (final item in trip.items) {
+      item.isPacked = false;
+    }
+    notifyListeners();
+    await _persist();
+  }
+
   Future<ChecklistItem?> removeItemAt(String tripId, int index) async {
     final trip = tripById(tripId);
     if (trip == null || index < 0 || index >= trip.items.length) return null;
@@ -444,7 +454,55 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(trip.name)),
+      appBar: AppBar(
+        title: Text(trip.name),
+        actions: [
+          IconButton(
+            tooltip: 'Reset packed items',
+            icon: const Icon(Icons.restart_alt),
+            onPressed: trip.packedCount == 0
+                ? null
+                : () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (dialogContext) => AlertDialog(
+                        backgroundColor: const Color(0xFF151520),
+                        title: const Text('Reset checklist?'),
+                        content: Text(
+                          'Uncheck all ${trip.packedCount} packed items in "${trip.name}"?',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () =>
+                                Navigator.pop(dialogContext, false),
+                            child: const Text('Cancel'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(dialogContext, true),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF8B5CF6),
+                            ),
+                            child: const Text('Reset'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed == true && context.mounted) {
+                      await context.read<TripStore>().resetTripItems(trip.id);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context)
+                        ..clearSnackBars()
+                        ..showSnackBar(
+                          const SnackBar(
+                            content: Text('All items unmarked'),
+                            backgroundColor: Color(0xFF151520),
+                          ),
+                        );
+                    }
+                  },
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
