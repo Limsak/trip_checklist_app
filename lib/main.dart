@@ -542,6 +542,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
 
   final TextEditingController _controller = TextEditingController();
   String _selectedFilter = 'All';
+  bool _remainingOnly = false;
   String _selectedAddCategory = 'Other';
 
   @override
@@ -641,10 +642,12 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
     final visibleEntries = trip.items
         .asMap()
         .entries
-        .where(
-          (entry) =>
-              _selectedFilter == 'All' || entry.value.category == _selectedFilter,
-        )
+        .where((entry) {
+          final matchesCategory = _selectedFilter == 'All' ||
+              entry.value.category == _selectedFilter;
+          final matchesRemaining = !_remainingOnly || !entry.value.isPacked;
+          return matchesCategory && matchesRemaining;
+        })
         .toList();
 
     return Scaffold(
@@ -720,10 +723,27 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               scrollDirection: Axis.horizontal,
-              itemCount: _filterCategories.length,
+              itemCount: _filterCategories.length + 1,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
-                final category = _filterCategories[index];
+                if (index == 0) {
+                  return FilterChip(
+                    label: const Text('Remaining'),
+                    selected: _remainingOnly,
+                    selectedColor:
+                        const Color(0xFF8B5CF6).withValues(alpha: 0.28),
+                    checkmarkColor: Colors.white,
+                    side: BorderSide(
+                      color: _remainingOnly
+                          ? const Color(0xFF8B5CF6)
+                          : const Color(0xFF151520),
+                    ),
+                    onSelected: (value) =>
+                        setState(() => _remainingOnly = value),
+                  );
+                }
+
+                final category = _filterCategories[index - 1];
                 final isSelected = _selectedFilter == category;
                 return FilterChip(
                   label: Text(category),
@@ -745,7 +765,11 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
           Expanded(
             child: visibleEntries.isEmpty
                 ? Center(
-                    child: Text('No items in "$_selectedFilter".'),
+                    child: Text(
+                      _remainingOnly
+                          ? 'No remaining items in "$_selectedFilter".'
+                          : 'No items in "$_selectedFilter".',
+                    ),
                   )
                 : ListView.builder(
                     itemCount: visibleEntries.length,
