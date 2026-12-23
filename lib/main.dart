@@ -54,22 +54,26 @@ class ChecklistItem {
   ChecklistItem({
     required this.id,
     required this.title,
+    this.category = 'Other',
     this.isPacked = false,
   });
 
   final String id;
   final String title;
+  final String category;
   bool isPacked;
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'title': title,
+        'category': category,
         'isPacked': isPacked,
       };
 
   factory ChecklistItem.fromJson(Map<String, dynamic> json) => ChecklistItem(
         id: json['id'] as String,
         title: json['title'] as String,
+        category: (json['category'] as String?) ?? 'Other',
         isPacked: (json['isPacked'] as bool?) ?? false,
       );
 }
@@ -113,11 +117,31 @@ class TripStore extends ChangeNotifier {
   bool get isLoading => _isLoading;
 
   static List<ChecklistItem> _defaultItems() => [
-        ChecklistItem(id: 'default_1', title: 'Passport & copies'),
-        ChecklistItem(id: 'default_2', title: 'Digital eSIM'),
-        ChecklistItem(id: 'default_3', title: 'Power bank & cable'),
-        ChecklistItem(id: 'default_4', title: 'Touch n Go card'),
-        ChecklistItem(id: 'default_5', title: 'Travel adapter'),
+        ChecklistItem(
+          id: 'default_1',
+          title: 'Passport & copies',
+          category: 'Documents',
+        ),
+        ChecklistItem(
+          id: 'default_2',
+          title: 'Digital eSIM',
+          category: 'Tech',
+        ),
+        ChecklistItem(
+          id: 'default_3',
+          title: 'Power bank & cable',
+          category: 'Tech',
+        ),
+        ChecklistItem(
+          id: 'default_4',
+          title: 'Touch n Go card',
+          category: 'Documents',
+        ),
+        ChecklistItem(
+          id: 'default_5',
+          title: 'Travel adapter',
+          category: 'Tech',
+        ),
       ];
 
   Trip? tripById(String id) {
@@ -201,6 +225,7 @@ class TripStore extends ChangeNotifier {
           (entry) => ChecklistItem(
             id: 'item_${stamp}_${entry.key}',
             title: entry.value.title,
+            category: entry.value.category,
             isPacked: false,
           ),
         )
@@ -229,7 +254,11 @@ class TripStore extends ChangeNotifier {
     await _persist();
   }
 
-  Future<void> addItem(String tripId, String title) async {
+  Future<void> addItem(
+    String tripId,
+    String title, {
+    String category = 'Other',
+  }) async {
     final trip = tripById(tripId);
     final trimmed = title.trim();
     if (trip == null || trimmed.isEmpty) return;
@@ -237,6 +266,7 @@ class TripStore extends ChangeNotifier {
       ChecklistItem(
         id: 'item_${DateTime.now().microsecondsSinceEpoch}',
         title: trimmed,
+        category: category,
       ),
     );
     notifyListeners();
@@ -494,7 +524,25 @@ class ChecklistScreen extends StatefulWidget {
 }
 
 class _ChecklistScreenState extends State<ChecklistScreen> {
+  static const _filterCategories = [
+    'All',
+    'Documents',
+    'Tech',
+    'Clothes',
+    'Toiletries',
+    'Other',
+  ];
+  static const _itemCategories = [
+    'Documents',
+    'Tech',
+    'Clothes',
+    'Toiletries',
+    'Other',
+  ];
+
   final TextEditingController _controller = TextEditingController();
+  String _selectedFilter = 'All';
+  String _selectedAddCategory = 'Other';
 
   @override
   void dispose() {
@@ -504,33 +552,64 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
 
   void _showAddItemDialog() {
     _controller.clear();
+    _selectedAddCategory =
+        _selectedFilter == 'All' ? 'Other' : _selectedFilter;
+
     showDialog<void>(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF151520),
-          title: const Text('Add Packing Item'),
-          content: TextField(
-            controller: _controller,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'e.g. Sunglasses, Hoodie',
-            ),
-            onSubmitted: (_) => _addItem(dialogContext),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => _addItem(dialogContext),
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF8B5CF6),
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xFF151520),
+              title: const Text('Add Packing Item'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: _controller,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      hintText: 'e.g. Sunglasses, Hoodie',
+                    ),
+                    onSubmitted: (_) => _addItem(dialogContext),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _selectedAddCategory,
+                    dropdownColor: const Color(0xFF151520),
+                    decoration: const InputDecoration(labelText: 'Category'),
+                    items: _itemCategories
+                        .map(
+                          (cat) => DropdownMenuItem(
+                            value: cat,
+                            child: Text(cat),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) {
+                      if (value != null) {
+                        setDialogState(() => _selectedAddCategory = value);
+                      }
+                    },
+                  ),
+                ],
               ),
-              child: const Text('Add'),
-            ),
-          ],
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => _addItem(dialogContext),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF8B5CF6),
+                  ),
+                  child: const Text('Add'),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -539,7 +618,11 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   void _addItem(BuildContext dialogContext) {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
-    context.read<TripStore>().addItem(widget.tripId, text);
+    context.read<TripStore>().addItem(
+          widget.tripId,
+          text,
+          category: _selectedAddCategory,
+        );
     Navigator.pop(dialogContext);
   }
 
@@ -554,6 +637,15 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
         body: const Center(child: Text('Trip not found.')),
       );
     }
+
+    final visibleEntries = trip.items
+        .asMap()
+        .entries
+        .where(
+          (entry) =>
+              _selectedFilter == 'All' || entry.value.category == _selectedFilter,
+        )
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -623,55 +715,100 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
               ],
             ),
           ),
-          const Divider(height: 1, color: Color(0xFF151520)),
-          Expanded(
-            child: ListView.builder(
-              itemCount: trip.items.length,
+          SizedBox(
+            height: 44,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              scrollDirection: Axis.horizontal,
+              itemCount: _filterCategories.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
-                final item = trip.items[index];
-                return Dismissible(
-                  key: ValueKey(item.id),
-                  direction: DismissDirection.endToStart,
-                  background: Container(
-                    alignment: Alignment.centerRight,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    color: Colors.red.shade900,
-                    child: const Icon(Icons.delete, color: Colors.white),
+                final category = _filterCategories[index];
+                final isSelected = _selectedFilter == category;
+                return FilterChip(
+                  label: Text(category),
+                  selected: isSelected,
+                  selectedColor: const Color(0xFF8B5CF6).withValues(alpha: 0.28),
+                  checkmarkColor: Colors.white,
+                  side: BorderSide(
+                    color: isSelected
+                        ? const Color(0xFF8B5CF6)
+                        : const Color(0xFF151520),
                   ),
-                  onDismissed: (_) {
-                    final removed = item;
-                    store.removeItemAt(widget.tripId, index);
-                    ScaffoldMessenger.of(context)
-                      ..clearSnackBars()
-                      ..showSnackBar(
-                        SnackBar(
-                          content: Text('Removed "${removed.title}"'),
-                          backgroundColor: const Color(0xFF151520),
-                          action: SnackBarAction(
-                            label: 'Undo',
-                            textColor: const Color(0xFF8B5CF6),
-                            onPressed: () =>
-                                store.insertItemAt(widget.tripId, index, removed),
-                          ),
-                        ),
-                      );
-                  },
-                  child: CheckboxListTile(
-                    title: Text(
-                      item.title,
-                      style: TextStyle(
-                        decoration: item.isPacked
-                            ? TextDecoration.lineThrough
-                            : null,
-                      ),
-                    ),
-                    value: item.isPacked,
-                    onChanged: (value) =>
-                        store.toggleItem(widget.tripId, item.id, value ?? false),
-                  ),
+                  onSelected: (_) => setState(() => _selectedFilter = category),
                 );
               },
             ),
+          ),
+          const SizedBox(height: 8),
+          const Divider(height: 1, color: Color(0xFF151520)),
+          Expanded(
+            child: visibleEntries.isEmpty
+                ? Center(
+                    child: Text('No items in "$_selectedFilter".'),
+                  )
+                : ListView.builder(
+                    itemCount: visibleEntries.length,
+                    itemBuilder: (context, index) {
+                      final entry = visibleEntries[index];
+                      final originalIndex = entry.key;
+                      final item = entry.value;
+                      return Dismissible(
+                        key: ValueKey(item.id),
+                        direction: DismissDirection.endToStart,
+                        background: Container(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          color: Colors.red.shade900,
+                          child: const Icon(Icons.delete, color: Colors.white),
+                        ),
+                        onDismissed: (_) {
+                          final removed = item;
+                          store.removeItemAt(widget.tripId, originalIndex);
+                          ScaffoldMessenger.of(context)
+                            ..clearSnackBars()
+                            ..showSnackBar(
+                              SnackBar(
+                                content: Text('Removed "${removed.title}"'),
+                                backgroundColor: const Color(0xFF151520),
+                                action: SnackBarAction(
+                                  label: 'Undo',
+                                  textColor: const Color(0xFF8B5CF6),
+                                  onPressed: () => store.insertItemAt(
+                                    widget.tripId,
+                                    originalIndex,
+                                    removed,
+                                  ),
+                                ),
+                              ),
+                            );
+                        },
+                        child: CheckboxListTile(
+                          title: Text(
+                            item.title,
+                            style: TextStyle(
+                              decoration: item.isPacked
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                          subtitle: Text(
+                            item.category,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.white60,
+                            ),
+                          ),
+                          value: item.isPacked,
+                          onChanged: (value) => store.toggleItem(
+                            widget.tripId,
+                            item.id,
+                            value ?? false,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
