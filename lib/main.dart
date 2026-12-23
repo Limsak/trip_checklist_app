@@ -1,9 +1,17 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const TripChecklistApp());
+void main() {
+  runApp(
+    ChangeNotifierProvider(
+      create: (_) => TripStore()..load(),
+      child: const TripChecklistApp(),
+    ),
+  );
+}
 
 class TripChecklistApp extends StatelessWidget {
   const TripChecklistApp({super.key});
@@ -37,7 +45,7 @@ class TripChecklistApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const ChecklistScreen(),
+      home: const TripsScreen(),
     );
   }
 }
@@ -66,33 +74,315 @@ class ChecklistItem {
       );
 }
 
+class Trip {
+  Trip({
+    required this.id,
+    required this.name,
+    List<ChecklistItem>? items,
+  }) : items = items ?? [];
+
+  final String id;
+  final String name;
+  final List<ChecklistItem> items;
+
+  int get packedCount => items.where((item) => item.isPacked).length;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'items': items.map((e) => e.toJson()).toList(),
+      };
+
+  factory Trip.fromJson(Map<String, dynamic> json) => Trip(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        items: ((json['items'] as List<dynamic>?) ?? [])
+            .map((e) => ChecklistItem.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
+class TripStore extends ChangeNotifier {
+  static const _tripsKey = 'trip_checklist_trips_v1';
+  static const _legacyItemsKey = 'trip_checklist_items_v1';
+
+  List<Trip> _trips = [];
+  bool _isLoading = true;
+
+  List<Trip> get trips => List.unmodifiable(_trips);
+  bool get isLoading => _isLoading;
+
+  static List<ChecklistItem> _defaultItems() => [
+        ChecklistItem(id: 'default_1', title: 'Passport & copies'),
+        ChecklistItem(id: 'default_2', title: 'Digital eSIM'),
+        ChecklistItem(id: 'default_3', title: 'Power bank & cable'),
+        ChecklistItem(id: 'default_4', title: 'Touch n Go card'),
+        ChecklistItem(id: 'default_5', title: 'Travel adapter'),
+      ];
+
+  Trip? tripById(String id) {
+    for (final trip in _trips) {
+      if (trip.id == id) return trip;
+    }
+    return null;
+  }
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawTrips = prefs.getString(_tripsKey);
+
+    if (rawTrips != null) {
+      final decoded = jsonDecode(rawTrips) as List<dynamic>;
+      _trips = decoded
+          .map((e) => Trip.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } else {
+      final legacyRaw = prefs.getString(_legacyItemsKey);
+      List<ChecklistItem> initialItems;
+      if (legacyRaw != null) {
+        final decoded = jsonDecode(legacyRaw) as List<dynamic>;
+        initialItems = decoded
+            .map((e) => ChecklistItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } else {
+        initialItems = _defaultItems();
+      }
+      _trips = [
+        Trip(
+          id: 'trip_default',
+          name: 'My Trip',
+          items: initialItems,
+        ),
+      ];
+      await _persist();
+    }
+
+    _isLoading = false;
+    notifyListeners();
+  }
+
+  Future<void> _persist() async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(_trips.map((e) => e.toJson()).toList());
+    await prefs.setString(_tripsKey, encoded);
+  }
+
+  Future<void> addTrip(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    _trips.add(
+      Trip(
+        id: 'trip_${DateTime.now().microsecondsSinceEpoch}',
+        name: trimmed,
+        items: _defaultItems(),
+      ),
+    );
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> removeTripAt(int index) async {
+    _trips.removeAt(index);
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> insertTripAt(int index, Trip trip) async {
+    _trips.insert(index, trip);
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> addItem(String tripId, String title) async {
+    final trip = tripById(tripId);
+    final trimmed = title.trim();
+    if (trip == null || trimmed.isEmpty) return;
+    trip.items.add(
+      ChecklistItem(
+        id: 'item_${DateTime.now().microsecondsSinceEpoch}',
+        title: trimmed,
+      ),
+    );
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> toggleItem(String tripId, String itemId, bool isPacked) async {
+    final trip = tripById(tripId);
+    if (trip == null) return;
+    for (final item in trip.items) {
+      if (item.id == itemId) {
+        item.isPacked = isPacked;
+        break;
+      }
+    }
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<ChecklistItem?> removeItemAt(String tripId, int index) async {
+    final trip = tripById(tripId);
+    if (trip == null || index < 0 || index >= trip.items.length) return null;
+    final removed = trip.items.removeAt(index);
+    notifyListeners();
+    await _persist();
+    return removed;
+  }
+
+  Future<void> insertItemAt(String tripId, int index, ChecklistItem item) async {
+    final trip = tripById(tripId);
+    if (trip == null) return;
+    trip.items.insert(index, item);
+    notifyListeners();
+    await _persist();
+  }
+}
+
+class TripsScreen extends StatefulWidget {
+  const TripsScreen({super.key});
+
+  @override
+  State<TripsScreen> createState() => _TripsScreenState();
+}
+
+class _TripsScreenState extends State<TripsScreen> {
+  final TextEditingController _tripController = TextEditingController();
+
+  @override
+  void dispose() {
+    _tripController.dispose();
+    super.dispose();
+  }
+
+  void _showAddTripDialog() {
+    _tripController.clear();
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF151520),
+          title: const Text('New Trip'),
+          content: TextField(
+            controller: _tripController,
+            autofocus: true,
+            decoration: const InputDecoration(
+              hintText: 'e.g. Kuala Lumpur, Tokyo',
+            ),
+            onSubmitted: (_) => _createTrip(dialogContext),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => _createTrip(dialogContext),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF8B5CF6),
+              ),
+              child: const Text('Create'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _createTrip(BuildContext dialogContext) {
+    final name = _tripController.text.trim();
+    if (name.isEmpty) return;
+    context.read<TripStore>().addTrip(name);
+    Navigator.pop(dialogContext);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<TripStore>();
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('My Trips')),
+      body: store.isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : store.trips.isEmpty
+              ? const Center(
+                  child: Text('No trips yet. Tap + to create one.'),
+                )
+              : ListView.separated(
+                  itemCount: store.trips.length,
+                  separatorBuilder: (_, __) =>
+                      const Divider(height: 1, color: Color(0xFF151520)),
+                  itemBuilder: (context, index) {
+                    final trip = store.trips[index];
+                    return Dismissible(
+                      key: ValueKey(trip.id),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        color: Colors.red.shade900,
+                        child: const Icon(Icons.delete, color: Colors.white),
+                      ),
+                      onDismissed: (_) {
+                        final removedTrip = trip;
+                        store.removeTripAt(index);
+                        ScaffoldMessenger.of(context)
+                          ..clearSnackBars()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text('Removed "${removedTrip.name}"'),
+                              backgroundColor: const Color(0xFF151520),
+                              action: SnackBarAction(
+                                label: 'Undo',
+                                textColor: const Color(0xFF8B5CF6),
+                                onPressed: () =>
+                                    store.insertTripAt(index, removedTrip),
+                              ),
+                            ),
+                          );
+                      },
+                      child: ListTile(
+                        title: Text(
+                          trip.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          '${trip.packedCount} of ${trip.items.length} packed',
+                          style: const TextStyle(color: Color(0xFF8B5CF6)),
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => ChecklistScreen(tripId: trip.id),
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  },
+                ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _showAddTripDialog,
+        backgroundColor: const Color(0xFF8B5CF6),
+        foregroundColor: Colors.white,
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+}
+
 class ChecklistScreen extends StatefulWidget {
-  const ChecklistScreen({super.key});
+  const ChecklistScreen({super.key, required this.tripId});
+
+  final String tripId;
 
   @override
   State<ChecklistScreen> createState() => _ChecklistScreenState();
 }
 
 class _ChecklistScreenState extends State<ChecklistScreen> {
-  static const _storageKey = 'trip_checklist_items_v1';
-
   final TextEditingController _controller = TextEditingController();
-  List<ChecklistItem> _items = [];
-  bool _isLoading = true;
-
-  static final List<ChecklistItem> _defaultItems = [
-    ChecklistItem(id: 'default_1', title: 'Passport & copies'),
-    ChecklistItem(id: 'default_2', title: 'Digital eSIM'),
-    ChecklistItem(id: 'default_3', title: 'Power bank & cable'),
-    ChecklistItem(id: 'default_4', title: 'Touch n Go card'),
-    ChecklistItem(id: 'default_5', title: 'Travel adapter'),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _loadItems();
-  }
 
   @override
   void dispose() {
@@ -100,39 +390,11 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
     super.dispose();
   }
 
-  Future<void> _loadItems() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_storageKey);
-
-    if (raw == null) {
-      _items = _defaultItems
-          .map((e) =>
-              ChecklistItem(id: e.id, title: e.title, isPacked: e.isPacked))
-          .toList();
-      await _saveItems();
-    } else {
-      final decoded = jsonDecode(raw) as List<dynamic>;
-      _items = decoded
-          .map((entry) =>
-              ChecklistItem.fromJson(entry as Map<String, dynamic>))
-          .toList();
-    }
-
-    if (!mounted) return;
-    setState(() => _isLoading = false);
-  }
-
-  Future<void> _saveItems() async {
-    final prefs = await SharedPreferences.getInstance();
-    final encoded = jsonEncode(_items.map((e) => e.toJson()).toList());
-    await prefs.setString(_storageKey, encoded);
-  }
-
   void _showAddItemDialog() {
     _controller.clear();
     showDialog<void>(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
           backgroundColor: const Color(0xFF151520),
           title: const Text('Add Packing Item'),
@@ -142,15 +404,15 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
             decoration: const InputDecoration(
               hintText: 'e.g. Sunglasses, Hoodie',
             ),
-            onSubmitted: (_) => _addItem(),
+            onSubmitted: (_) => _addItem(dialogContext),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(dialogContext),
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: _addItem,
+              onPressed: () => _addItem(dialogContext),
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFF8B5CF6),
               ),
@@ -162,106 +424,97 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
     );
   }
 
-  void _addItem() {
+  void _addItem(BuildContext dialogContext) {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
-    final newItem = ChecklistItem(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      title: text,
-    );
-    setState(() => _items.add(newItem));
-    _saveItems();
-    Navigator.pop(context);
+    context.read<TripStore>().addItem(widget.tripId, text);
+    Navigator.pop(dialogContext);
   }
 
   @override
   Widget build(BuildContext context) {
-    final packedCount = _items.where((item) => item.isPacked).length;
+    final store = context.watch<TripStore>();
+    final trip = store.tripById(widget.tripId);
+
+    if (trip == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Checklist')),
+        body: const Center(child: Text('Trip not found.')),
+      );
+    }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('My Trip Checklist')),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
+      appBar: AppBar(title: Text(trip.name)),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Packing progress',
-                        style: TextStyle(fontSize: 16),
-                      ),
-                      Text(
-                        '$packedCount of${_items.length} packed',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF8B5CF6),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1, color: Color(0xFF151520)),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: _items.length,
-                    itemBuilder: (context, index) {
-                      final item = _items[index];
-                      return Dismissible(
-                        key: ValueKey(item.id),
-                        direction: DismissDirection.endToStart,
-                        background: Container(
-                          alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          color: Colors.red.shade900,
-                          child:
-                              const Icon(Icons.delete, color: Colors.white),
-                        ),
-                        onDismissed: (_) {
-                          final removed = _items.removeAt(index);
-                          setState(() {});
-                          _saveItems();
-                          ScaffoldMessenger.of(context)
-                            ..clearSnackBars()
-                            ..showSnackBar(
-                              SnackBar(
-                                content: Text('Removed "${removed.title}"'),
-                                backgroundColor: const Color(0xFF151520),
-                                action: SnackBarAction(
-                                  label: 'Undo',
-                                  textColor: const Color(0xFF8B5CF6),
-                                  onPressed: () {
-                                    setState(
-                                        () => _items.insert(index, removed));
-                                    _saveItems();
-                                  },
-                                ),
-                              ),
-                            );
-                        },
-                        child: CheckboxListTile(
-                          title: Text(
-                            item.title,
-                            style: TextStyle(
-                              decoration: item.isPacked
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                            ),
-                          ),
-                          value: item.isPacked,
-                          onChanged: (value) {
-                            setState(() => item.isPacked = value ?? false);
-                            _saveItems();
-                          },
-                        ),
-                      );
-                    },
+                const Text('Packing progress', style: TextStyle(fontSize: 16)),
+                Text(
+                  '${trip.packedCount} of ${trip.items.length} packed',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF8B5CF6),
                   ),
                 ),
               ],
             ),
+          ),
+          const Divider(height: 1, color: Color(0xFF151520)),
+          Expanded(
+            child: ListView.builder(
+              itemCount: trip.items.length,
+              itemBuilder: (context, index) {
+                final item = trip.items[index];
+                return Dismissible(
+                  key: ValueKey(item.id),
+                  direction: DismissDirection.endToStart,
+                  background: Container(
+                    alignment: Alignment.centerRight,
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    color: Colors.red.shade900,
+                    child: const Icon(Icons.delete, color: Colors.white),
+                  ),
+                  onDismissed: (_) {
+                    final removed = item;
+                    store.removeItemAt(widget.tripId, index);
+                    ScaffoldMessenger.of(context)
+                      ..clearSnackBars()
+                      ..showSnackBar(
+                        SnackBar(
+                          content: Text('Removed "${removed.title}"'),
+                          backgroundColor: const Color(0xFF151520),
+                          action: SnackBarAction(
+                            label: 'Undo',
+                            textColor: const Color(0xFF8B5CF6),
+                            onPressed: () =>
+                                store.insertItemAt(widget.tripId, index, removed),
+                          ),
+                        ),
+                      );
+                  },
+                  child: CheckboxListTile(
+                    title: Text(
+                      item.title,
+                      style: TextStyle(
+                        decoration: item.isPacked
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                    value: item.isPacked,
+                    onChanged: (value) =>
+                        store.toggleItem(widget.tripId, item.id, value ?? false),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton(
         onPressed: _showAddItemDialog,
         backgroundColor: const Color(0xFF8B5CF6),
